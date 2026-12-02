@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Multilingual translation system
 
 End-to-end web application built from the `Multilingual_Translation_System.ipynb` notebook.
@@ -62,3 +63,6 @@ Copy `.env.example` to `.env` to change the model, device, beam count or batch s
 - `trust_remote_code` error in evaluate.py: FLORES loading depends on your `datasets` version;
   the pipeline is unaffected, only the optional script.
 - Hindi/Tamil showing as boxes: install a Noto/Nirmala UI font (Windows 10+ includes them).
+=======
+# multilingual_translation_system
+>>>>>>> c56d63245fa88bafe2d8a43d3c50591a9b28b964
