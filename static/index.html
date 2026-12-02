@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lexora Support Translator</title>
+<style>
+  :root { --bg:#f6f7fb; --card:#fff; --text:#1c2333; --muted:#667085; --accent:#3b5bdb; --border:#e3e6ee; --ok:#2f9e44; --warn:#e8590c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1320; --card:#171c2e; --text:#e8ebf5; --muted:#98a2b3; --accent:#7c93ff; --border:#2a3150; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Tamil", "Noto Sans Devanagari", sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .card { background: var(--card); border:1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom: 12px; }
+  select, button, textarea { font: inherit; color: inherit; }
+  select { padding: 8px 10px; border-radius: 8px; border:1px solid var(--border); background: var(--card); }
+  button { padding: 8px 14px; border-radius: 8px; border:1px solid var(--border); background: var(--card); cursor:pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color:#fff; font-weight:600; }
+  button:disabled { opacity:.55; cursor:not-allowed; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+  textarea { width:100%; min-height: 200px; padding: 12px; border-radius: 10px; border:1px solid var(--border); background: transparent; resize: vertical; line-height: 1.5; }
+  .out { min-height: 200px; padding: 12px; border-radius: 10px; border:1px solid var(--border); white-space: pre-wrap; line-height:1.5; }
+  .label { font-size:.8rem; color: var(--muted); margin-bottom:6px; text-transform: uppercase; letter-spacing:.04em; }
+  .meta { color: var(--muted); font-size: .85rem; margin-top: 10px; display:flex; gap:14px; flex-wrap:wrap; }
+  .pill { padding:2px 8px; border-radius:999px; border:1px solid var(--border); }
+  .err { color: var(--warn); margin-top:10px; }
+  .status { margin-left:auto; font-size:.85rem; color: var(--muted); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--warn); margin-right:6px; }
+  .dot.ok { background: var(--ok); }
+  .samples { margin-top: 14px; display:flex; gap:8px; flex-wrap:wrap; }
+  .samples button { font-size:.85rem; }
+  .batch-item { border-top:1px solid var(--border); padding:10px 0; }
+  .batch-item:first-child { border-top:none; }
+  .batch-item .src { color: var(--muted); }
+  label.chk { display:flex; gap:6px; align-items:center; font-size:.9rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Lexora Support Translator</h1>
+  <p class="sub">Customer-support translation powered by NLLB-200. English ↔ French, Spanish, Hindi, Tamil.</p>
+
+  <div class="card">
+    <div class="bar">
+      <select id="src" aria-label="Source language"></select>
+      <button id="swap" title="Swap languages" aria-label="Swap languages">⇄</button>
+      <select id="tgt" aria-label="Target language"></select>
+      <label class="chk"><input type="checkbox" id="protect" checked> Protect codes/URLs</label>
+      <label class="chk"><input type="checkbox" id="batch"> Batch (one message per line)</label>
+      <button class="primary" id="go">Translate</button>
+      <span class="status"><span class="dot" id="dot"></span><span id="status">checking…</span></span>
+    </div>
+
+    <div class="grid">
+      <div>
+        <div class="label">Source</div>
+        <textarea id="text" placeholder="Type or paste a customer message…"></textarea>
+      </div>
+      <div>
+        <div class="label">Translation</div>
+        <div class="out" id="out"></div>
+      </div>
+    </div>
+
+    <div class="meta" id="meta"></div>
+    <div class="err" id="err" role="alert"></div>
+    <div style="margin-top:10px"><button id="copy" disabled>Copy translation</button></div>
+
+    <div class="samples" id="samples"></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const SAMPLES = [
+  ["My payment failed with error ERR-500, please help urgently!", "hi"],
+  ["I need to reset my password.", "ta"],
+  ["Where is my refund? Order #A1234 never arrived.", "fr"],
+  ["The app keeps crashing on startup.", "es"],
+  ["மேலும் உதவி தேவை, என் கணக்கு பூட்டப்பட்டுள்ளது.", "en"],
+];
+
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const d = data.detail;
+    throw new Error(typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join("; ") : "Request failed");
+  }
+  return data;
+}
+
+async function init() {
+  const { languages } = await api("/api/languages");
+  $("src").innerHTML = '<option value="">Auto-detect</option>' + languages.map(l => `<option value="${l.iso}">${l.name}</option>`).join("");
+  $("tgt").innerHTML = languages.map(l => `<option value="${l.iso}">${l.name}</option>`).join("");
+  $("tgt").value = "hi";
+  $("samples").innerHTML = SAMPLES.map((s, i) => `<button data-i="${i}">${s[0].slice(0, 32)}…</button>`).join("");
+  $("samples").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    const [t, tgt] = SAMPLES[b.dataset.i];
+    $("text").value = t; $("tgt").value = tgt; $("src").value = "";
+  });
+  pollHealth();
+}
+
+async function pollHealth() {
+  try {
+    const h = await api("/api/health");
+    $("dot").className = "dot" + (h.model_loaded ? " ok" : "");
+    $("status").textContent = h.model_loaded ? `model ready · ${h.device}` : "loading model…";
+    if (!h.model_loaded) setTimeout(pollHealth, 3000);
+  } catch { $("status").textContent = "server unreachable"; setTimeout(pollHealth, 5000); }
+}
+
+function esc(s) { return s.replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
+
+function metaFor(r) {
+  const d = r.detection;
+  const bits = [`<span class="pill">${esc(r.src_language)} → ${esc(r.tgt_language)}</span>`];
+  if (!$("src").value) bits.push(`<span>detected: ${esc(d.language || d.iso)} (${Math.round(d.confidence * 100)}%)</span>`);
+  bits.push(`<span>${r.latency_ms} ms</span>`);
+  if (d.note) bits.push(`<span>${esc(d.note)}</span>`);
+  return bits.join("");
+}
+
+async function run() {
+  $("err").textContent = ""; $("meta").innerHTML = ""; $("copy").disabled = true;
+  const text = $("text").value;
+  if (!text.trim()) { $("err").textContent = "Please enter some text."; return; }
+  const common = { target: $("tgt").value, source: $("src").value || null, protect_terms: $("protect").checked };
+  $("go").disabled = true; $("go").textContent = "Translating…"; $("out").textContent = "";
+  try {
+    if ($("batch").checked) {
+      const messages = text.split("\n").map(s => s.trim()).filter(Boolean);
+      const data = await api("/api/translate/batch", { messages, ...common });
+      $("out").innerHTML = data.results.map(r =>
+        `<div class="batch-item"><div class="src">${esc(r.source_text)}</div><div>${esc(r.translated_text)}</div></div>`).join("");
+      $("out").dataset.plain = data.results.map(r => r.translated_text).join("\n");
+      $("meta").innerHTML = `<span class="pill">${data.count} messages</span><span>${data.total_ms} ms total</span>`;
+    } else {
+      const r = await api("/api/translate", { text, ...common });
+      $("out").textContent = r.translated_text;
+      $("out").dataset.plain = r.translated_text;
+      $("meta").innerHTML = metaFor(r);
+    }
+    $("copy").disabled = false;
+  } catch (e) { $("err").textContent = e.message; }
+  finally { $("go").disabled = false; $("go").textContent = "Translate"; }
+}
+
+$("go").addEventListener("click", run);
+$("text").addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") run(); });
+$("swap").addEventListener("click", () => {
+  const s = $("src").value, t = $("tgt").value;
+  if (s) { $("tgt").value = s; }
+  $("src").value = t;
+  if ($("out").dataset.plain && !$("batch").checked) { $("text").value = $("out").dataset.plain; $("out").textContent = ""; $("out").dataset.plain = ""; }
+});
+$("copy").addEventListener("click", async () => {
+  await navigator.clipboard.writeText($("out").dataset.plain || "");
+  $("copy").textContent = "Copied ✓"; setTimeout(() => $("copy").textContent = "Copy translation", 1200);
+});
+init();
+</script>
+</body>
+</html>
